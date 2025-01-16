@@ -9,7 +9,7 @@ This example contains a resumable upload server built using SwiftNIO. It is base
 
 ## Running
 
-Swift 5.7 is required for running the code. To start the server, use
+Swift 5.8 is required for running the code. To start the server, use
 
 ```bash
 cd ExampleServer/ && swift run

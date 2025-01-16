@@ -1,9 +1,16 @@
-/*
-See the LICENSE.txt file for this sample’s licensing information.
-
-Abstract:
-The channel handler that translates resumable uploads into regular uploads.
-*/
+//===----------------------------------------------------------------------===//
+//
+// This source file is part of the SwiftNIO open source project
+//
+// Copyright (c) 2023-2024 Apple Inc. and the SwiftNIO project authors
+// Licensed under Apache License v2.0
+//
+// See LICENSE.txt for license information
+// See CONTRIBUTORS.txt for the list of SwiftNIO project authors
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+//===----------------------------------------------------------------------===//
 
 import NIOCore
 import NIOHTTPTypes
@@ -11,15 +18,17 @@ import NIOHTTPTypes
 /// A channel handler that translates resumable uploads into regular uploads, and passes through
 /// other HTTP traffic.
 public final class HTTPResumableUploadHandler: ChannelDuplexHandler {
-    public typealias InboundIn = HTTPTypeRequestPart
+    public typealias InboundIn = HTTPRequestPart
     public typealias InboundOut = Never
 
     public typealias OutboundIn = Never
-    public typealias OutboundOut = HTTPTypeResponsePart
+    public typealias OutboundOut = HTTPResponsePart
 
-    var upload: HTTPResumableUpload
+    var upload: HTTPResumableUpload? = nil
+    let createUpload: () -> HTTPResumableUpload
+    var shouldReset: Bool = false
 
-    private var context: ChannelHandlerContext!
+    private var context: ChannelHandlerContext?
     private var eventLoop: EventLoop!
 
     /// Create an `HTTPResumableUploadHandler` within a given `HTTPResumableUploadContext`.
@@ -31,10 +40,12 @@ public final class HTTPResumableUploadHandler: ChannelDuplexHandler {
         context: HTTPResumableUploadContext,
         channelConfigurator: @escaping (Channel) -> Void
     ) {
-        self.upload = HTTPResumableUpload(
-            context: context,
-            channelConfigurator: channelConfigurator
-        )
+        self.createUpload = {
+            HTTPResumableUpload(
+                context: context,
+                channelConfigurator: channelConfigurator
+            )
+        }
     }
 
     /// Create an `HTTPResumableUploadHandler` within a given `HTTPResumableUploadContext`.
@@ -46,19 +57,31 @@ public final class HTTPResumableUploadHandler: ChannelDuplexHandler {
         context: HTTPResumableUploadContext,
         handlers: [ChannelHandler] = []
     ) {
-        self.upload = HTTPResumableUpload(context: context) { channel in
-            if !handlers.isEmpty {
-                _ = channel.pipeline.addHandlers(handlers)
+        self.createUpload = {
+            HTTPResumableUpload(context: context) { channel in
+                if !handlers.isEmpty {
+                    _ = channel.pipeline.addHandlers(handlers)
+                }
             }
         }
+    }
+
+    private func resetUpload(context: ChannelHandlerContext) {
+        if let existingUpload = self.upload {
+            existingUpload.end(handler: self, error: nil)
+        }
+        let upload = self.createUpload()
+        upload.scheduleOnEventLoop(self.eventLoop)
+        upload.attachUploadHandler(self, channel: context.channel)
+        self.upload = upload
+        self.shouldReset = false
     }
 
     public func handlerAdded(context: ChannelHandlerContext) {
         self.context = context
         self.eventLoop = context.eventLoop
 
-        self.upload.scheduleOnEventLoop(context.eventLoop)
-        self.upload.attachUploadHandler(self, channel: context.channel)
+        self.resetUpload(context: context)
     }
 
     public func channelActive(context: ChannelHandlerContext) {
@@ -66,29 +89,38 @@ public final class HTTPResumableUploadHandler: ChannelDuplexHandler {
     }
 
     public func channelInactive(context: ChannelHandlerContext) {
-        self.upload.end(handler: self, error: nil)
+        self.upload?.end(handler: self, error: nil)
     }
 
     public func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        self.upload.receive(handler: self, channel: self.context.channel, part: unwrapInboundIn(data))
+        if self.shouldReset {
+            self.resetUpload(context: context)
+        }
+        let part = self.unwrapInboundIn(data)
+        if case .end = part {
+            self.shouldReset = true
+        }
+        self.upload?.receive(handler: self, channel: context.channel, part: part)
     }
 
     public func channelReadComplete(context: ChannelHandlerContext) {
-        self.upload.receiveComplete(handler: self)
+        self.upload?.receiveComplete(handler: self)
     }
 
     public func channelWritabilityChanged(context: ChannelHandlerContext) {
-        self.upload.writabilityChanged(handler: self)
+        self.upload?.writabilityChanged(handler: self)
     }
 
     public func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {}
 
     public func errorCaught(context: ChannelHandlerContext, error: Error) {
-        self.upload.end(handler: self, error: error)
+        self.upload?.end(handler: self, error: error)
     }
 
     public func read(context: ChannelHandlerContext) {
-        // Do nothing.
+        if self.shouldReset {
+            context.read()
+        }
     }
 }
 
@@ -102,33 +134,39 @@ extension HTTPResumableUploadHandler {
         }
     }
 
-    func write(_ part: HTTPTypeResponsePart, promise: EventLoopPromise<Void>?) {
+    func write(_ part: HTTPResponsePart, promise: EventLoopPromise<Void>?) {
         self.runInEventLoop {
-            self.context.write(self.wrapOutboundOut(part), promise: promise)
+            self.context?.write(self.wrapOutboundOut(part), promise: promise)
         }
     }
 
     func flush() {
         self.runInEventLoop {
-            self.context.flush()
+            self.context?.flush()
         }
     }
 
-    func writeAndFlush(_ part: HTTPTypeResponsePart, promise: EventLoopPromise<Void>?) {
+    func writeAndFlush(_ part: HTTPResponsePart, promise: EventLoopPromise<Void>?) {
         self.runInEventLoop {
-            self.context.writeAndFlush(self.wrapOutboundOut(part), promise: promise)
+            self.context?.writeAndFlush(self.wrapOutboundOut(part), promise: promise)
         }
     }
 
     func read() {
         self.runInEventLoop {
-            self.context.read()
+            self.context?.read()
         }
     }
 
     func close(mode: CloseMode, promise: EventLoopPromise<Void>?) {
         self.runInEventLoop {
-            self.context.close(mode: mode, promise: promise)
+            self.context?.close(mode: mode, promise: promise)
+        }
+    }
+
+    func detach() {
+        self.runInEventLoop {
+            self.context = nil
         }
     }
 }
