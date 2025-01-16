@@ -1,9 +1,16 @@
-/*
-See the LICENSE.txt file for this sample’s licensing information.
-
-Abstract:
-The child channel managing the channel pipeline of the channel handlers above the resumable upload.
-*/
+//===----------------------------------------------------------------------===//
+//
+// This source file is part of the SwiftNIO open source project
+//
+// Copyright (c) 2023-2024 Apple Inc. and the SwiftNIO project authors
+// Licensed under Apache License v2.0
+//
+// See LICENSE.txt for license information
+// See CONTRIBUTORS.txt for the list of SwiftNIO project authors
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+//===----------------------------------------------------------------------===//
 
 import Atomics
 import NIOCore
@@ -12,20 +19,6 @@ import NIOHTTPTypes
 /// The child channel that persists across upload resumption attempts, delivering data as if it is
 /// a single HTTP upload.
 final class HTTPResumableUploadChannel: Channel, ChannelCore {
-    init(
-        upload: HTTPResumableUpload,
-        parent: Channel,
-        channelConfigurator: (Channel) -> Void
-    ) {
-        self.upload = upload
-        self.allocator = parent.allocator
-        self.closePromise = parent.eventLoop.makePromise()
-        self.eventLoop = parent.eventLoop
-        self.autoRead = try! parent.syncOptions!.getOption(ChannelOptions.autoRead)
-        self._pipeline = ChannelPipeline(channel: self)
-        channelConfigurator(self)
-    }
-
     let upload: HTTPResumableUpload
 
     let allocator: ByteBufferAllocator
@@ -72,6 +65,21 @@ final class HTTPResumableUploadChannel: Channel, ChannelCore {
 
     private var autoRead: Bool
 
+    init(
+        upload: HTTPResumableUpload,
+        parent: Channel,
+        channelConfigurator: (Channel) -> Void
+    ) {
+        self.upload = upload
+        self.allocator = parent.allocator
+        self.closePromise = parent.eventLoop.makePromise()
+        self.eventLoop = parent.eventLoop
+        // Only support Channels that implement sync options
+        self.autoRead = try! parent.syncOptions!.getOption(ChannelOptions.autoRead)
+        self._pipeline = ChannelPipeline(channel: self)
+        channelConfigurator(self)
+    }
+
     func setOption<Option>(_ option: Option, value: Option.Value) -> EventLoopFuture<Void> where Option: ChannelOption {
         if self.eventLoop.inEventLoop {
             do {
@@ -104,6 +112,7 @@ final class HTTPResumableUploadChannel: Channel, ChannelCore {
             self.autoRead = value as! Bool
         default:
             if let parent = self.parent {
+                // Only support Channels that implement sync options
                 try parent.syncOptions!.setOption(option, value: value)
             } else {
                 throw HTTPResumableUploadError.parentNotPresent
@@ -119,6 +128,7 @@ final class HTTPResumableUploadChannel: Channel, ChannelCore {
             return self.autoRead as! Option.Value
         default:
             if let parent = self.parent {
+                // Only support Channels that implement sync options
                 return try parent.syncOptions!.getOption(option)
             } else {
                 throw HTTPResumableUploadError.parentNotPresent
@@ -209,7 +219,7 @@ extension HTTPResumableUploadChannel {
         self.pipeline.fireChannelActive()
     }
 
-    func receive(_ part: HTTPTypeRequestPart) {
+    func receive(_ part: HTTPRequestPart) {
         self.eventLoop.preconditionInEventLoop()
         self.pipeline.fireChannelRead(NIOAny(part))
     }
