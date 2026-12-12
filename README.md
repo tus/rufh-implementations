@@ -40,6 +40,12 @@ A simple resumable upload server written in Go can be found in [`servers/go`](/s
 
 https://github.com/Murderlon/caddy-rufh
 
+### RUFH for Immich
+
+[RUFH for Immich](https://github.com/AvonWilliams/rufh-for-immich) is an independently maintained Immich fork that adds support for Resumable Uploads for HTTP. It provides a separate resumable upload pathway (under `/api/upload`) alongside Immich’s existing upload endpoints, so standard Immich clients continue to work unchanged. Unfinished upload state is kept in its own `rufh` database schema. The project includes a RUFH-enabled Android application (and experimental iOS builds).
+
+The server is built for draft interop versions 3 to 8. The Android application sends interop version 6.
+
 ## Tools
 
 ### Conformity tester
